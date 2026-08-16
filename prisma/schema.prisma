@@ -1,0 +1,187 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CREATOR
+  EVENTEE
+  ADMIN
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  COMPLETED
+}
+
+enum TicketStatus {
+  PENDING
+  PAID
+  USED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  ABANDONED
+}
+
+enum ReminderType {
+  ONE_HOUR
+  ONE_DAY
+  THREE_DAYS
+  ONE_WEEK
+  CUSTOM
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String
+  firstName     String
+  lastName      String
+  phone         String?
+  role          Role      @default(EVENTEE)
+  isVerified    Boolean   @default(false)
+  avatarUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  eventsCreated Event[]   @relation("EventCreator")
+  tickets       Ticket[]
+  reminders     Reminder[]
+  payments      Payment[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Event {
+  id              String      @id @default(uuid())
+  title           String
+  description     String
+  location        String
+  venue           String?
+  startDate       DateTime
+  endDate         DateTime
+  capacity        Int
+  ticketsSold     Int         @default(0)
+  price           Decimal     @db.Decimal(12, 2)
+  currency        String      @default("NGN")
+  category        String?
+  imageUrl        String?
+  status          EventStatus @default(DRAFT)
+  isPublic        Boolean     @default(true)
+  shareSlug       String      @unique @default(uuid())
+  creatorId       String
+  creator         User        @relation("EventCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tickets         Ticket[]
+  reminders       Reminder[]
+  payments        Payment[]
+  scans           QRScan[]
+
+  @@index([creatorId])
+  @@index([status])
+  @@index([startDate])
+  @@index([shareSlug])
+  @@index([category])
+}
+
+model Ticket {
+  id            String       @id @default(uuid())
+  eventId       String
+  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quantity      Int          @default(1)
+  totalAmount   Decimal      @db.Decimal(12, 2)
+  status        TicketStatus @default(PENDING)
+  qrCodeData    String?      // Encrypted/signed payload
+  qrCodeUrl     String?      // Base64 or URL to generated QR
+  purchasedAt   DateTime?
+  usedAt        DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  payment       Payment?
+  scans         QRScan[]
+
+  @@index([eventId])
+  @@index([userId])
+  @@index([status])
+  @@unique([eventId, userId, id]) // Soft uniqueness
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  ticketId          String        @unique
+  ticket            Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  eventId           String
+  event             Event         @relation(fields: [eventId], references: [id])
+  amount            Decimal       @db.Decimal(12, 2)
+  currency          String        @default("NGN")
+  status            PaymentStatus @default(PENDING)
+  paystackReference String        @unique
+  paystackAccessCode String?
+  authorizationUrl  String?
+  paidAt            DateTime?
+  metadata          Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([eventId])
+  @@index([status])
+  @@index([paystackReference])
+}
+
+model Reminder {
+  id            String       @id @default(uuid())
+  eventId       String
+  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type          ReminderType
+  customMinutes Int?         // For CUSTOM type
+  remindAt      DateTime
+  isSent        Boolean      @default(false)
+  createdBy     String       // 'creator' or 'eventee'
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([eventId])
+  @@index([userId])
+  @@index([remindAt, isSent])
+  @@unique([eventId, userId, type, customMinutes])
+}
+
+model QRScan {
+  id          String   @id @default(uuid())
+  ticketId    String
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  scannedBy   String?  // Staff user id if applicable
+  scannedAt   DateTime @default(now())
+  location    String?
+  isValid     Boolean  @default(true)
+  metadata    Json?
+
+  @@index([ticketId])
+  @@index([eventId])
+  @@index([scannedAt])
+}
